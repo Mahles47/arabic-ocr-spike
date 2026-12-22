@@ -821,6 +821,75 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
 
   const PPOCR_URL = 'https://cdn.jsdelivr.net/npm/ppu-paddle-ocr@6.12.0/web/+esm';
 
+  /* PP-OCR's line detector falls apart on a page that is a couple of degrees off
+     square: it cuts each line into fragments and the recogniser then reads fragments.
+     Rotate a small copy through a range of angles and keep the one whose ink rows are
+     sharpest; that is the skew of the page. */
+  function deskewPage(canvas) {
+    const w = canvas.width, h = canvas.height;
+    const sw = Math.min(900, w), sh = Math.max(1, Math.round(h * sw / w));
+    const small = document.createElement('canvas');
+    small.width = sw; small.height = sh;
+    small.getContext('2d').drawImage(canvas, 0, 0, sw, sh);
+    const base = small.getContext('2d').getImageData(0, 0, sw, sh).data;
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < sw * sh; i++) {
+      const l = 0.299 * base[i * 4] + 0.587 * base[i * 4 + 1] + 0.114 * base[i * 4 + 2];
+      hist[Math.min(255, Math.max(0, Math.round(l)))]++;
+    }
+    let acc = 0, p90 = 255;
+    for (let t = 0; t < 256; t++) { acc += hist[t]; if (acc >= 0.9 * sw * sh) { p90 = t; break; } }
+    const thr = Math.round(0.9 * p90);
+    const work = document.createElement('canvas');
+    work.width = sw; work.height = sh;
+    const wctx = work.getContext('2d');
+    const rows = new Float32Array(sh);
+    const sharpness = (angle) => {
+      wctx.save();
+      wctx.fillStyle = '#fff';
+      wctx.fillRect(0, 0, sw, sh);
+      wctx.translate(sw / 2, sh / 2);
+      wctx.rotate(angle * Math.PI / 180);
+      wctx.drawImage(small, -sw / 2, -sh / 2);
+      wctx.restore();
+      const px = wctx.getImageData(0, 0, sw, sh).data;
+      rows.fill(0);
+      for (let y = 0; y < sh; y++) {
+        const off = y * sw;
+        let n = 0;
+        for (let x = 0; x < sw; x += 2) {
+          const i = (off + x) * 4;
+          if (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2] < thr) n++;
+        }
+        rows[y] = n;
+      }
+      let mean = 0;
+      for (let y = 0; y < sh; y++) mean += rows[y];
+      mean /= sh;
+      let v = 0;
+      for (let y = 0; y < sh; y++) { const d = rows[y] - mean; v += d * d; }
+      return v;
+    };
+    let bestAngle = 0, bestScore = -1;
+    for (let a = -5; a <= 5.001; a += 0.5) {
+      const sc = sharpness(a);
+      if (sc > bestScore) { bestScore = sc; bestAngle = a; }
+    }
+    window.__DBG = { bestAngle, bestScore, thr, p90 };
+    if (Math.abs(bestAngle) < 0.4) return { canvas, angle: 0 };
+    const rad = bestAngle * Math.PI / 180;
+    const out = document.createElement('canvas');
+    out.width = Math.round(Math.abs(w * Math.cos(rad)) + Math.abs(h * Math.sin(rad)));
+    out.height = Math.round(Math.abs(w * Math.sin(rad)) + Math.abs(h * Math.cos(rad)));
+    const octx = out.getContext('2d');
+    octx.fillStyle = '#fff';
+    octx.fillRect(0, 0, out.width, out.height);
+    octx.translate(out.width / 2, out.height / 2);
+    octx.rotate(rad);
+    octx.drawImage(canvas, -w / 2, -h / 2);
+    return { canvas: out, angle: bestAngle };
+  }
+
   /* The detector loses small print when the page is a small part of a phone photo,
      so cut the bright page out of the frame. Returns null when the paper already
      fills the picture (a clean render or a tight crop), where cutting only hurts. */
@@ -918,7 +987,9 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
       const eng = await ensurePpocr();
       setStatus('جارٍ القراءة بمحرك PP-OCR…');
       const paper = cropToPaper(canvas);
-      const res = await eng.recognize(paper || canvas);
+      const straight = deskewPage(paper || canvas);
+      window.__SKEW = straight.angle; window.__SRC = (paper||canvas).width + 'x' + (paper||canvas).height;
+      const res = await eng.recognize(straight.canvas);
       // PP-OCR hands back each line in visual order (left to right); turn it back
       // into reading order the same way the Tesseract path does.
       const raw = (res.text || '').split('\n');
