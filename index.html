@@ -64,15 +64,29 @@
 </div>
 
 <div class="card">
+  <div class="note" style="margin-bottom:8px">اللغة:</div>
+  <div class="engines" style="grid-template-columns:1fr 1fr 1fr">
+    <div class="lang on" data-lang="ara"><b>عربي</b><small>+٠.٧ م.ب</small></div>
+    <div class="lang" data-lang="eng"><b>إنجليزي</b><small>+٣.٠ م.ب</small></div>
+    <div class="lang" data-lang="both"><b>الاتنين</b><small>+٣.٧ م.ب</small></div>
+  </div>
+  <div class="note" style="margin-top:8px">Tesseract هو اللي بيستخدم اللغة. Waraqa وPP-OCR عربي بالأساس.</div>
+</div>
+
+<div class="card">
   <div class="note" style="margin-bottom:8px">اختر المحرك:</div>
   <div class="engines">
     <div class="eng on" data-engine="tess">
       <b>Tesseract</b>
-      <small>أسرع، ويقرأ الصورة كاملة بدون قص. تحميل أول مرة ≈ 3.7 م.ب</small>
+      <small>أسرع، ويقرأ الصورة كاملة بدون قص. المحرك نفسه ٢.٨ م.ب + ملف اللغة فوق</small>
     </div>
     <div class="eng" data-engine="waraqa">
       <b>Waraqa</b>
       <small>أدق على الصفحة المطبوعة بعد قصها، أبطأ بكثير. تحميل أول مرة ≈ 29 م.ب</small>
+    </div>
+    <div class="eng" data-engine="ppocr">
+      <b>PP-OCR عربي</b>
+      <small>محرك PaddleOCR بنموذج العربي، يقرأ الصفحة كاملة بدون قص. تحميل أول مرة ≈ ٢٥ م.ب</small>
     </div>
   </div>
 </div>
@@ -91,7 +105,7 @@
 
 <div class="card note">
   <b>ما يُحمَّل ومتى:</b> صفحة التطبيق نفسها صغيرة (حوالي ١٥٠ ك.ب). عند أول ضغطة على محرك يتم تحميل ملفاته من نفس الموقع ثم تُخزَّن على الجهاز:
-  Tesseract ≈ 3.7 م.ب (محرك ٢.٨ م.ب + بيانات عربية ٠.٧ م.ب)، Waraqa ≈ ٢٩ م.ب (نموذج ١٤.٤ م.ب + محرك ONNX ١٤.٨ م.ب).
+  Tesseract: المحرك ٢.٨ م.ب + بيانات اللغة (عربي ٠.٧ م.ب، إنجليزي ٢.٠ م.ب، الاتنين ٢.٧ م.ب) = من ٣.٥ إلى ٥.٥ م.ب. Waraqa ≈ ٢٩ م.ب (نموذج ١٤.٤ م.ب + محرك ONNX ١٤.٨ م.ب) وعربي فقط.
   بعد أول قراءة يعمل التطبيق بدون إنترنت.
 </div>
 
@@ -674,10 +688,10 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     async init(opts) {
       const { workerPath, corePath, langPath, lang = 'ara', onProgress } = opts;
       const t0 = performance.now();
-      this.worker = await Tesseract.createWorker(lang, 1, {
-        workerPath, corePath, langPath, cacheMethod: 'none', legacyCore: false, legacyLang: false,
-        logger: onProgress ? (m) => onProgress(m) : undefined,
-      });
+      const wopts = { workerPath, corePath, langPath, cacheMethod: 'none', legacyCore: false, legacyLang: false };
+      if (onProgress) wopts.logger = (m) => onProgress(m);
+      const langs = Array.isArray(lang) ? lang : String(lang).split('+').filter(Boolean);
+      this.worker = await Tesseract.createWorker(langs.length > 1 ? langs : langs[0], 1, wopts);
       this.loadMs = performance.now() - t0;
       return this;
     }
@@ -723,8 +737,10 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
   const timingEl = $('#timing');
 
   let engineName = 'tess';
+  let langName = 'ara';
   let tess = null;
   let waraqa = null;
+  let ppocr = null;
   let lastUrl = null;
 
   function setStatus(s) { statusEl.textContent = s; }
@@ -734,29 +750,57 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     barFill.style.width = Math.round(Math.max(0, Math.min(1, p)) * 100) + '%';
   }
 
+  document.querySelectorAll('.lang').forEach((el) => {
+    el.addEventListener('click', () => {
+      document.querySelectorAll('.lang').forEach((e) => e.classList.remove('on'));
+      el.classList.add('on');
+      langName = el.dataset.lang;
+      setStatus('اللغة: ' + (langName === 'ara' ? 'عربي' : langName === 'eng' ? 'إنجليزي' : 'عربي وإنجليزي') + '.');
+      if (tess) { tess.terminate(); tess = null; }
+    });
+  });
+
   document.querySelectorAll('.eng').forEach((el) => {
     el.addEventListener('click', () => {
       document.querySelectorAll('.eng').forEach((e) => e.classList.remove('on'));
       el.classList.add('on');
       engineName = el.dataset.engine;
-      setStatus(engineName === 'tess' ? 'محرك Tesseract.' : 'محرك Waraqa: يحتاج صورة الصفحة كاملة، وبدون قص قد يخطئ.');
+      setStatus(engineName === 'tess' ? 'محرك Tesseract.'
+        : engineName === 'waraqa' ? 'محرك Waraqa: يحتاج صورة الصفحة كاملة، وبدون قص قد يخطئ.'
+        : 'محرك PP-OCR العربي: يقرأ الصفحة كاملة بنفسه.');
     });
   });
 
-  async function ensureTess() {
-    if (tess) return tess;
+  const LANG = {
+    ara: { langs: ['ara'], path: './' },
+    eng: { langs: ['eng'], path: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int' },
+    both: { langs: ['ara'], path: './' },
+  };
+
+  function arabicRatio(text) {
+    const letters = (text.match(/[\u0621-\u064A\u0660-\u0669A-Za-z]/g) || []).length;
+    const ar = (text.match(/[\u0621-\u064A]/g) || []).length;
+    return letters ? ar / letters : 0;
+  }
+
+  async function ensureTess(which) {
+    if (tess && tess.langKey === which) return tess;
+    if (tess) { try { await tess.terminate(); } catch (e) {} tess = null; }
     setStatus('تحميل محرك Tesseract وبيانات العربية (≈ ٣.٧ م.ب)…');
     setProgress(0);
     tess = new OCRTess();
+    const cfg = LANG[which] || LANG.ara;
     await tess.init({
+      lang: cfg.langs,
       workerPath: CDN.tess + 'worker.min.js',
       corePath: CDN.core + 'tesseract-core-simd-lstm.wasm.js',
-      langPath: './',
+      langPath: cfg.path,
       onProgress: (m) => {
         if (m && m.status) setStatus('Tesseract: ' + m.status + (m.progress != null ? ' ' + Math.round(m.progress * 100) + '%' : ''));
         if (m && m.progress != null) setProgress(m.progress);
       },
     });
+    tess.langKey = which;
     setProgress(null);
     return tess;
   }
@@ -773,6 +817,59 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
       numThreads: 1,
     });
     return waraqa;
+  }
+
+  const PPOCR_URL = 'https://cdn.jsdelivr.net/npm/ppu-paddle-ocr@6.12.0/web/+esm';
+
+  /* The detector loses small print when the page is a small part of a phone photo,
+     so cut the bright page out of the frame. Returns null when the paper already
+     fills the picture (a clean render or a tight crop), where cutting only hurts. */
+  function cropToPaper(canvas) {
+    const w = canvas.width, h = canvas.height;
+    const data = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+    const step = Math.max(1, Math.floor(Math.min(w, h) / 400));
+    const rows = new Uint32Array(h), cols = new Uint32Array(w);
+    for (let y = 0; y < h; y += step) {
+      for (let x = 0; x < w; x += step) {
+        const i = (y * w + x) * 4;
+        if (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2] > 140) { rows[y]++; cols[x]++; }
+      }
+    }
+    const minRow = Math.max(1, Math.floor(0.2 * (w / step)));
+    const minCol = Math.max(1, Math.floor(0.2 * (h / step)));
+    let y0 = -1, y1 = -1, x0 = -1, x1 = -1;
+    for (let y = 0; y < h; y++) if (rows[y] > minRow) { y0 = y; break; }
+    for (let y = h - 1; y >= 0; y--) if (rows[y] > minRow) { y1 = y; break; }
+    for (let x = 0; x < w; x++) if (cols[x] > minCol) { x0 = x; break; }
+    for (let x = w - 1; x >= 0; x--) if (cols[x] > minCol) { x1 = x; break; }
+    if (x0 < 0 || y0 < 0 || x1 - x0 < 0.2 * w || y1 - y0 < 0.2 * h) return null;
+    const area = (x1 - x0) * (y1 - y0) / (w * h);
+    if (area > 0.85) return null;                       // paper already fills the frame
+    const pad = Math.round(0.01 * Math.max(w, h));
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+    x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+    const out = document.createElement('canvas');
+    out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+    out.getContext('2d').drawImage(canvas, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+    return out;
+  }
+
+  async function ensurePpocr() {
+    if (ppocr) return ppocr;
+    setStatus('تحميل محرك PP-OCR العربي (≈ ٢٥ م.ب، مرة واحدة)…');
+    setProgress(null);
+    const mod = await import(PPOCR_URL);
+    const svc = new mod.PaddleOcrService({
+      model: mod.V5_ARABIC_MOBILE_MODEL,
+      session: { executionProviders: ['wasm'], graphOptimizationLevel: 'all' },
+      // Arabic lines on a photographed page are tall and blurred; the default 0.4
+      // vertical padding drags the neighbouring lines into every crop.
+      detection: { paddingVertical: 0.05, paddingHorizontal: 0.2 },
+      recognition: { mainThreadYieldMs: 16 },
+    });
+    await svc.initialize();
+    ppocr = svc;
+    return svc;
   }
 
   /* Keep small screenshots usable: upscale small images, cap huge ones. */
@@ -804,10 +901,29 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     let text = '';
     let nLines = 0;
     if (engineName === 'tess') {
-      const eng = await ensureTess();
+      let eng = await ensureTess(langName);
       const res = await eng.recognize(imgData);
       text = res.text;
       nLines = res.nLines;
+      // "both": read Arabic first; if the page turns out to be Latin, read it again with English.
+      // "both": the Arabic pass first; if it is not confident (a Latin page read with Arabic
+      // data scores badly), read again with English and keep whichever is more confident.
+      if (langName === 'both' && (res.conf || 0) < 0.8) {
+        setStatus('جارٍ تجربة الإنجليزية…');
+        eng = await ensureTess('eng');
+        const res2 = await eng.recognize(imgData);
+        if (res2.text && (res2.conf || 0) > (res.conf || 0)) { text = res2.text; nLines = res2.nLines; }
+      }
+    } else if (engineName === 'ppocr') {
+      const eng = await ensurePpocr();
+      setStatus('جارٍ القراءة بمحرك PP-OCR…');
+      const paper = cropToPaper(canvas);
+      const res = await eng.recognize(paper || canvas);
+      // PP-OCR hands back each line in visual order (left to right); turn it back
+      // into reading order the same way the Tesseract path does.
+      const raw = (res.text || '').split('\n');
+      text = raw.map((l) => (window.OCRBidi ? OCRBidi.logicalFromVisual(l) : l)).join('\n');
+      nLines = raw.filter((l) => l.trim()).length;
     } else {
       const eng = await ensureWaraqa();
       const res = await eng.recognize(imgData, { maxDim: 2000 });
