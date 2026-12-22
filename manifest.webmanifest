@@ -1,0 +1,11 @@
+{
+  "name": "قارئ عربي",
+  "short_name": "قارئ عربي",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0d1b2a",
+  "theme_color": "#0d1b2a",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
+}
