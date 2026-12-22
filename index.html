@@ -1012,7 +1012,7 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     const svc = new mod.PaddleOcrService({
       model: mod.V5_CYRILLIC_MOBILE_MODEL,
       session: { executionProviders: ['wasm'], graphOptimizationLevel: 'all' },
-      detection: { paddingVertical: 0.05, paddingHorizontal: 0.2 },
+      detection: { paddingVertical: 0.05, paddingHorizontal: 0.45 },
       recognition: { mainThreadYieldMs: 16 },
     });
     await svc.initialize();
@@ -1040,7 +1040,7 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
       if (!segs || !segs.length) continue;
       const text0 = segs.map((s) => s.text).join(' ');
       const conf0 = segs.reduce((a, s) => a + (s.confidence || 0), 0) / segs.length;
-      const padX = 12, padY = 6;
+      const padX = 24, padY = 8;
       const x0 = Math.min(...segs.map((s) => s.box.x)) - padX;
       const y0 = Math.min(...segs.map((s) => s.box.y)) - padY;
       const x1 = Math.max(...segs.map((s) => s.box.x + s.box.width)) + padX;
@@ -1095,6 +1095,20 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     return out;
   }
 
+  /* A glyph touching the edge of the bitmap is where the line detector starts
+     guessing: the first letter of a right-hand margin line was coming back cut
+     in half ("ورقة" -> "رفة"). Give the page a quiet white border instead. */
+  function padCanvas(canvas, px) {
+    const c = document.createElement('canvas');
+    c.width = canvas.width + px * 2;
+    c.height = canvas.height + px * 2;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(canvas, px, px);
+    return c;
+  }
+
   async function ensurePpocr() {
     if (ppocr) return ppocr;
     setStatus('تحميل محرك PP-OCR العربي (≈ ٢٥ م.ب، مرة واحدة)…');
@@ -1105,7 +1119,7 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
       session: { executionProviders: ['wasm'], graphOptimizationLevel: 'all' },
       // Arabic lines on a photographed page are tall and blurred; the default 0.4
       // vertical padding drags the neighbouring lines into every crop.
-      detection: { paddingVertical: 0.05, paddingHorizontal: 0.2 },
+      detection: { paddingVertical: 0.05, paddingHorizontal: 0.45 },
       recognition: { mainThreadYieldMs: 16 },
     });
     await svc.initialize();
