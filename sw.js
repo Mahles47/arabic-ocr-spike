@@ -1,5 +1,5 @@
 /* Offline: cache-first for everything this page fetches, including the engine files on CDNs. */
-const CACHE = 'ar-ocr-spike-v5';
+const CACHE = 'ar-ocr-spike-v6';
 const SHELL = ['./', 'index.html', 'read.html', 'manifest.webmanifest', 'ara.traineddata.gz'];
 
 self.addEventListener('install', (e) => {
