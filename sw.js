@@ -1,6 +1,6 @@
 /* Offline: cache-first for everything this page fetches, including the engine files on CDNs. */
-const CACHE = 'ar-ocr-spike-v2';
-const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'ara.traineddata.gz'];
+const CACHE = 'ar-ocr-spike-v3';
+const SHELL = ['./', 'index.html', 'read.html', 'manifest.webmanifest', 'ara.traineddata.gz'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
