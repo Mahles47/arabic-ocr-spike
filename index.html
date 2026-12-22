@@ -164,6 +164,7 @@
         <div class="lang on" data-lang="ara"><b>عربي</b><small>+٠.٧ م.ب</small></div>
         <div class="lang" data-lang="eng"><b>إنجليزي</b><small>+٣.٠ م.ب</small></div>
         <div class="lang" data-lang="both"><b>الاتنين</b><small>+٣.٧ م.ب</small></div>
+        <div class="lang" data-lang="mix"><b>عربي وروسي</b><small>+١١.٨ م.ب</small></div>
       </div>
     </div>
     <div class="group">
@@ -172,6 +173,7 @@
         <div class="eng on" data-engine="auto"><b>تلقائي</b><small>يقرأ بمحركين ويختار الأفضل</small></div>
         <div class="eng" data-engine="tess"><b>Tesseract</b><small>أسرع، ويقرأ الصورة كاملة</small></div>
         <div class="eng" data-engine="ppocr"><b>PP-OCR عربي</b><small>PaddleOCR، تحميل أول مرة ≈ ٢٥ م.ب</small></div>
+        <div class="eng" data-engine="ru"><b>PP-OCR روسي</b><small>لصفحات سيريلية بالكامل</small></div>
         <div class="eng" data-engine="waraqa"><b>Waraqa</b><small>تحميل ≈ ٢٩ م.ب، أبطأ</small></div>
       </div>
     </div>
@@ -874,6 +876,7 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
       engineName = el.dataset.engine;
       setStatus(engineName === 'auto' ? 'تلقائي: يقرأ بمحركين ويختار الأفضل.'
         : engineName === 'tess' ? 'محرك Tesseract.'
+        : engineName === 'ru' ? 'محرك PP-OCR الروسي: للصفحات السيريلية.'
         : engineName === 'waraqa' ? 'محرك Waraqa: يحتاج صورة الصفحة كاملة، وبدون قص قد يخطئ.'
         : 'محرك PP-OCR العربي: يقرأ الصفحة كاملة بنفسه.');
     });
@@ -998,6 +1001,67 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     return { canvas: out, angle: bestAngle };
   }
 
+  const PPOCR_CY_URL = 'https://cdn.jsdelivr.net/npm/ppu-paddle-ocr@6.12.0/web/+esm';
+  let ppocrCy = null;
+
+  async function ensurePpocrCy() {
+    if (ppocrCy) return ppocrCy;
+    setStatus('تحميل محرك PP-OCR الروسي (≈ ٨ م.ب، مرة واحدة)…');
+    setProgress(null);
+    const mod = await import(PPOCR_CY_URL);
+    const svc = new mod.PaddleOcrService({
+      model: mod.V5_CYRILLIC_MOBILE_MODEL,
+      session: { executionProviders: ['wasm'], graphOptimizationLevel: 'all' },
+      detection: { paddingVertical: 0.05, paddingHorizontal: 0.2 },
+      recognition: { mainThreadYieldMs: 16 },
+    });
+    await svc.initialize();
+    ppocrCy = svc;
+    return svc;
+  }
+
+  /* One page, two scripts. Detect and read with the Arabic model, then re-read every
+     line with the Cyrillic model and keep whichever reading is more confident. The
+     unit of the decision is the line, so a sentence that mixes both scripts inside
+     one line still goes to a single model. */
+  async function ppocrMixed(canvas) {
+    const ar = await ensurePpocr();
+    const cy = await ensurePpocrCy();
+    const paper = cropToPaper(canvas);
+    const straight = deskewPage(paper || canvas);
+    window.__SKEW = straight.angle;
+    setStatus('بقرأ الصفحة بالعربي…');
+    const res = await ar.recognize(straight.canvas);
+    const groups = res.lines || [];
+    const src = straight.canvas;
+    const out = [];
+    let ru = 0;
+    for (const segs of groups) {
+      if (!segs || !segs.length) continue;
+      const text0 = segs.map((s) => s.text).join(' ');
+      const conf0 = segs.reduce((a, s) => a + (s.confidence || 0), 0) / segs.length;
+      const padX = 12, padY = 6;
+      const x0 = Math.min(...segs.map((s) => s.box.x)) - padX;
+      const y0 = Math.min(...segs.map((s) => s.box.y)) - padY;
+      const x1 = Math.max(...segs.map((s) => s.box.x + s.box.width)) + padX;
+      const y1 = Math.max(...segs.map((s) => s.box.y + s.box.height)) + padY;
+      const crop = document.createElement('canvas');
+      crop.width = Math.max(1, Math.round(x1 - x0));
+      crop.height = Math.max(1, Math.round(y1 - y0));
+      crop.getContext('2d').drawImage(src, x0, y0, crop.width, crop.height, 0, 0, crop.width, crop.height);
+      let text = text0;
+      let isRu = false;
+      try {
+        const r2 = await cy.recognize(crop, { strategy: 'per-line' });
+        if (r2 && r2.text && (r2.confidence || 0) > conf0 + 0.05) { text = r2.text; isRu = true; }
+      } catch (e) {}
+      if (isRu) ru++;
+      out.push({ text: text.split('\n').map((l) => (window.OCRBidi ? OCRBidi.logicalFromVisual(l) : l)).join('\n'), isRu });
+    }
+    const text = out.map((l) => l.text).join('\n');
+    return { text: cleanText(text), nLines: out.length, ru };
+  }
+
   /* The detector loses small print when the page is a small part of a phone photo,
      so cut the bright page out of the frame. Returns null when the paper already
      fills the picture (a clean render or a tight crop), where cutting only hurts. */
@@ -1083,7 +1147,7 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
 
   function cleanText(text) {
     const lines = (text || '').split('\n');
-    const kept = lines.filter((l) => /[\u0621-\u064A\u0660-\u0669A-Za-z]/.test(l) || l.trim().length === 0);
+    const kept = lines.filter((l) => /[\u0621-\u064A\u0660-\u0669A-Za-z\u0400-\u04FF]/.test(l) || l.trim().length === 0);
     return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
@@ -1225,6 +1289,12 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     let text = '';
     let nLines = 0;
     auto = null;
+    if (langName === 'mix') {
+      setStatus('بقرأ الصفحة بالعربي والروسي سطر سطر…');
+      const m = await ppocrMixed(canvas);
+      return { text: m.text, nLines: m.nLines, ms: performance.now() - t0, auto: null,
+        extra: { badge: 'PP-OCR عربي + روسي — سطر سطر', meta: m.ru ? (m.ru + ' سطر روسي') : 'مفيش سطور روسي' } };
+    }
     if (engineName === 'auto') {
       const wantPpocr = langName !== 'eng';
       setStatus('تلقائي: بقرأ بـ Tesseract…');
@@ -1252,6 +1322,15 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     } else if (engineName === 'tess') {
       const a = await tessText(imgData);
       text = a.text; nLines = a.nLines;
+    } else if (engineName === 'ru') {
+      setStatus('جارٍ القراءة بمحرك PP-OCR الروسي…');
+      const paper = cropToPaper(canvas);
+      const straight = deskewPage(paper || canvas);
+      const cy = await ensurePpocrCy();
+      const res = await cy.recognize(straight.canvas);
+      const raw = (res.text || '').split('\n');
+      text = cleanText(raw.map((l) => (window.OCRBidi ? OCRBidi.logicalFromVisual(l) : l)).join('\n'));
+      nLines = raw.filter((l) => l.trim()).length;
     } else if (engineName === 'ppocr') {
       setStatus('جارٍ القراءة بمحرك PP-OCR…');
       const b = await ppocrText(canvas);
@@ -1338,7 +1417,7 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     setStatus('صفحة ' + pdfPageNo + ' من ' + pdfDoc.numPages + ' — مفيش طبقة نص، بقرأها كصورة…');
     const r = await recognizeCanvas(canvas);
     pageCache.set(pdfPageNo, r);
-    showResult(r, canvas, null);
+    showResult(r, canvas, r.extra || null);
   }
 
   /* ---------- entry point for every input ---------- */
@@ -1359,7 +1438,7 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     const { canvas, scaled } = prepare(bitmap);
     setStatus('جارٍ القراءة…');
     const r = await recognizeCanvas(canvas);
-    showResult(r, canvas, scaled !== 1 ? { meta: 'تكبير ×' + scaled.toFixed(1) } : null);
+    showResult(r, canvas, r.extra || (scaled !== 1 ? { meta: 'تكبير ×' + scaled.toFixed(1) } : null));
   }
 
   swapEl.addEventListener('click', () => {

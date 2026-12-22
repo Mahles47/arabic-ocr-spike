@@ -3,118 +3,201 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>قارئ عربي — تجربة OCR في المتصفح</title>
-<meta name="theme-color" content="#0d1b2a">
+<title>OCR — قارئ نص عربي</title>
+<meta name="theme-color" content="#faf9f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d1113" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans-arabic@5.3.1/400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans-arabic@5.3.1/500.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans-arabic@5.3.1/600.css">
 <style>
   :root {
-    --bg: #0d1b2a; --panel: #132538; --panel2: #1b3350; --ink: #e8eef5; --dim: #8fa6bd;
-    --gold: #d8b26a; --ok: #4bbf88; --warn: #e2a03f; --bad: #e06a6a;
+    --bg: #faf9f6; --surface: #ffffff; --ink: #14171a; --muted: #6d7278;
+    --line: #e7e3db; --field: #ffffff; --accent: #1f6f5c; --accent-ink: #ffffff;
+    --accent-soft: #e8f1ee; --shadow: 0 1px 2px rgba(20,23,26,.06), 0 8px 24px rgba(20,23,26,.05);
+  }
+  html[data-theme="dark"] {
+    --bg: #0d1113; --surface: #151b1d; --ink: #e9edee; --muted: #98a1a6;
+    --line: #242c2f; --field: #101618; --accent: #6fd3b6; --accent-ink: #06231c;
+    --accent-soft: #16302a; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35);
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; background: var(--bg); color: var(--ink);
-    font-family: "Noto Naskh Arabic", "Segoe UI", system-ui, -apple-system, sans-serif; }
-  body { padding: 14px 14px 40px; max-width: 720px; margin: 0 auto; }
-  h1 { font-size: 1.25rem; margin: 6px 0 2px; font-weight: 700; }
-  .sub { color: var(--dim); font-size: .82rem; line-height: 1.6; margin-bottom: 14px; }
-  .card { background: var(--panel); border: 1px solid #21384f; border-radius: 16px; padding: 14px; margin-bottom: 12px; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  button { font: inherit; border: 0; border-radius: 12px; padding: 11px 14px; background: var(--panel2); color: var(--ink); }
-  button.primary { background: var(--gold); color: #1a1206; font-weight: 700; }
-  button:disabled { opacity: .45; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); }
+  body {
+    font-family: "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 16px; line-height: 1.7; padding-bottom: 40px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 680px; margin: 0 auto; padding: 0 18px; }
+  .i { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.6;
+       stroke-linecap: round; stroke-linejoin: round; }
+
+  /* top bar */
+  .top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent);
+         backdrop-filter: saturate(140%) blur(12px); border-bottom: 1px solid var(--line); }
+  .top .wrap { display: flex; align-items: center; justify-content: space-between; height: 58px; }
+  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .mark { font-size: 1.22rem; font-weight: 600; letter-spacing: .16em; }
+  .tag { color: var(--muted); font-size: .78rem; letter-spacing: .01em; }
+  button.icon { background: transparent; border: 1px solid var(--line); color: var(--ink);
+    border-radius: 999px; width: 38px; height: 38px; display: grid; place-items: center; padding: 0; }
+
+  /* hero / empty state */
+  .hero { padding: 34px 0 8px; }
+  .hero h1 { font-size: 1.62rem; line-height: 1.35; font-weight: 600; margin: 0 0 10px; letter-spacing: -.01em; }
+  .hero p { color: var(--muted); font-size: .95rem; margin: 0 0 22px; max-width: 34ch; }
+  .actions { display: grid; gap: 10px; }
   .pick { display: block; }
   .pick input { display: none; }
-  .pick span.btn { display: inline-block; background: var(--gold); color: #1a1206; font-weight: 700;
-    padding: 13px 18px; border-radius: 14px; }
-  .engines { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
-  .eng { border: 1px solid #27455f; border-radius: 12px; padding: 10px; font-size: .8rem; line-height: 1.5; cursor: pointer; }
-  .eng.on { border-color: var(--gold); background: #1d2f44; }
-  .eng b { display: block; font-size: .9rem; margin-bottom: 2px; }
-  .eng small { color: var(--dim); }
-  #preview { width: 100%; border-radius: 12px; display: none; margin-top: 10px; max-height: 45vh; object-fit: contain; background: #000; }
-  #status { color: var(--dim); font-size: .85rem; min-height: 1.4em; margin-top: 8px; }
-  #bar { height: 4px; background: #22384e; border-radius: 4px; overflow: hidden; margin-top: 8px; display: none; }
-  #bar i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .2s; }
-  textarea, #text { width: 100%; min-height: 240px; background: #0f1e2e; color: var(--ink); border: 1px solid #24405a;
-    border-radius: 12px; padding: 12px; font-family: inherit; font-size: 1rem; line-height: 1.9; }
+  .pick .btn { display: flex; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; padding: 15px 18px; border-radius: 14px; font-weight: 500; font-size: 1rem;
+    border: 1px solid transparent; cursor: pointer; }
+  .pick.primary .btn { background: var(--accent); color: var(--accent-ink); }
+  .pick.ghost .btn { background: transparent; color: var(--ink); border-color: var(--line); }
+
+  /* work area */
+  .work { display: none; margin-top: 18px; }
+  .work.on { display: block; }
+  #preview { width: 100%; border-radius: 14px; display: none; margin-top: 12px; max-height: 42vh;
+             object-fit: contain; background: var(--field); border: 1px solid var(--line); }
+  #status { color: var(--muted); font-size: .86rem; min-height: 1.4em; margin-top: 10px; }
+  #bar { height: 3px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 10px; display: none; }
+  #bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+
+  .nav { display: none; align-items: center; justify-content: center; gap: 10px; margin-top: 12px; }
+  .nav button { background: var(--surface); border: 1px solid var(--line); color: var(--ink);
+    border-radius: 10px; padding: 8px 12px; display: grid; place-items: center; }
+  .nav button:disabled { opacity: .4; }
+
+  /* settings */
+  details.settings { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 14px; }
+  details.settings summary { list-style: none; cursor: pointer; color: var(--muted); font-size: .88rem;
+    display: flex; align-items: center; gap: 6px; }
+  details.settings summary::-webkit-details-marker { display: none; }
+  details.settings summary::after { content: "⌄"; font-size: 1rem; transition: transform .15s; line-height: 1; }
+  details.settings[open] summary::after { transform: rotate(180deg); }
+  .group { margin-top: 16px; }
+  .group .label { color: var(--muted); font-size: .78rem; margin-bottom: 8px; }
+  .chips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .chips.three { grid-template-columns: 1fr 1fr 1fr; }
+  .eng, .lang { border: 1px solid var(--line); background: var(--surface); border-radius: 12px;
+    padding: 10px 12px; font-size: .8rem; line-height: 1.5; cursor: pointer; color: var(--muted); }
+  .eng b, .lang b { display: block; font-size: .92rem; font-weight: 500; color: var(--ink); margin-bottom: 2px; }
+  .eng small, .lang small { color: var(--muted); font-size: .74rem; }
+  .eng.on, .lang.on { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+
+  /* result */
+  .result { display: none; margin-top: 20px; }
+  .result.on { display: block; }
+  .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: .74rem; padding: 4px 10px;
+    border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-variant-numeric: tabular-nums; }
+  .pill.plain { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  .why { color: var(--muted); font-size: .78rem; line-height: 1.75; margin: 0 0 12px; }
+  #edit, #text { width: 100%; min-height: 46vh; background: var(--surface); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 14px; padding: 16px; font-family: inherit;
+    font-size: 1.02rem; line-height: 2.05; resize: vertical; box-shadow: var(--shadow); }
   #text { display: none; white-space: pre-wrap; }
-  #text mark { background: var(--gold); color: #1a1206; border-radius: 3px; }
-  .search { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #24405a; background: #0f1e2e; color: var(--ink); font: inherit; }
-  .meta { color: var(--dim); font-size: .78rem; margin-top: 6px; }
-  .note { font-size: .78rem; color: var(--dim); line-height: 1.7; }
-  .pill { display: inline-block; font-size: .72rem; padding: 2px 8px; border-radius: 999px; background: #1d3350; color: var(--dim); }
-  .pill.ok { background: #14351f; color: var(--ok); }
+  #text mark { background: var(--accent); color: var(--accent-ink); border-radius: 3px; }
+  .tools { display: flex; gap: 8px; margin-top: 12px; }
+  .tools button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    background: var(--surface); border: 1px solid var(--line); color: var(--ink); border-radius: 12px;
+    padding: 11px 12px; font-size: .9rem; }
+  .tools button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .search { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--field); color: var(--ink); font: inherit; font-size: .92rem; margin-top: 10px; }
+  .meta { color: var(--muted); font-size: .76rem; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  .note { font-size: .78rem; color: var(--muted); line-height: 1.8; }
+  .foot { margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--line); }
   .hidden { display: none !important; }
+  @media (min-width: 560px) { .actions { grid-template-columns: 1fr 1fr; } }
 </style>
 </head>
 <body>
 
-<h1>قارئ عربي</h1>
-<div class="sub">
-  تجربة: تحويل صورة نص عربي مطبوع إلى نص قابل للنسخ والبحث، كل الحساب داخل المتصفح.
-  لا رفع لأي صورة، ولا حساب، ويعمل بعد أول تحميل بدون إنترنت.
-</div>
+<svg style="display:none" aria-hidden="true">
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.6-2h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.4"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7.5 8.5 12 4l4.5 4.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.2 8.2 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
+</svg>
 
-<div class="card">
-  <label class="pick"><input type="file" id="file" accept="image/*" capture="environment"><span class="btn">التقط صورة أو اخترها</span></label>
-  <img id="preview" alt="">
-  <div id="bar"><i></i></div>
-  <div id="status">جاهز.</div>
-</div>
-
-<div class="card">
-  <div class="note" style="margin-bottom:8px">اللغة:</div>
-  <div class="engines" style="grid-template-columns:1fr 1fr 1fr">
-    <div class="lang on" data-lang="ara"><b>عربي</b><small>+٠.٧ م.ب</small></div>
-    <div class="lang" data-lang="eng"><b>إنجليزي</b><small>+٣.٠ م.ب</small></div>
-    <div class="lang" data-lang="both"><b>الاتنين</b><small>+٣.٧ م.ب</small></div>
+<header class="top">
+  <div class="wrap">
+    <div class="brand"><span class="mark">OCR</span><span class="tag">قارئ نص عربي</span></div>
+    <button class="icon" id="theme" aria-label="تبديل الوضع الليلي"><svg class="i"><use href="#i-moon"/></svg></button>
   </div>
-  <div class="note" style="margin-top:8px">Tesseract هو اللي بيستخدم اللغة. Waraqa وPP-OCR عربي بالأساس.</div>
-</div>
+</header>
 
-<div class="card">
-  <div class="note" style="margin-bottom:8px">اختر المحرك:</div>
-  <div class="engines">
-    <div class="eng on" data-engine="auto">
-      <b>تلقائي</b>
-      <small>يقرأ بمحركين ويختار الأفضل. أبطأ، ومحتاج تحميل PP-OCR مرة واحدة</small>
+<main class="wrap">
+  <section class="hero" id="empty">
+    <h1>صوّر صفحة، واقراها نص.</h1>
+    <p>صورة أو ملف PDF يتحول لنص تقدر تنسخه وتدوّر فيه. كل الحساب جوّه المتصفح، ومفيش رفع لأي سيرفر.</p>
+    <div class="actions">
+      <label class="pick primary"><input type="file" id="file" accept="image/*" capture="environment"><span class="btn"><svg class="i"><use href="#i-camera"/></svg>صوّر صفحة</span></label>
+      <label class="pick ghost"><input type="file" id="fileup" accept="image/*,application/pdf"><span class="btn"><svg class="i"><use href="#i-upload"/></svg>ارفع صورة أو PDF</span></label>
     </div>
-    <div class="eng" data-engine="tess">
-      <b>Tesseract</b>
-      <small>أسرع، ويقرأ الصورة كاملة بدون قص. المحرك نفسه ٢.٨ م.ب + ملف اللغة فوق</small>
-    </div>
-    <div class="eng" data-engine="waraqa">
-      <b>Waraqa</b>
-      <small>أدق على الصفحة المطبوعة بعد قصها، أبطأ بكثير. تحميل أول مرة ≈ 29 م.ب</small>
-    </div>
-    <div class="eng" data-engine="ppocr">
-      <b>PP-OCR عربي</b>
-      <small>محرك PaddleOCR بنموذج العربي، يقرأ الصفحة كاملة بدون قص. تحميل أول مرة ≈ ٢٥ م.ب</small>
-    </div>
-  </div>
-</div>
+  </section>
 
-<div class="card" id="outcard" style="display:none">
-  <div class="row" style="margin-bottom:8px">
-    <button class="primary" id="copy">نسخ النص</button>
-    <button id="reset">صورة جديدة</button>
-    <span class="pill" id="timing"></span>
+  <section class="work" id="work">
+    <div class="nav" id="pdfnav">
+      <button id="prevpage" aria-label="الصفحة السابقة"><svg class="i"><use href="#i-right"/></svg></button>
+      <span class="pill plain" id="pageinfo">صفحة ١ من ١</span>
+      <button id="nextpage" aria-label="الصفحة التالية"><svg class="i"><use href="#i-left"/></svg></button>
+    </div>
+    <img id="preview" alt="">
+    <div id="bar"><i></i></div>
+    <div id="status">جاهز.</div>
+  </section>
+
+  <details class="settings">
+    <summary>إعدادات</summary>
+    <div class="group">
+      <div class="label">اللغة</div>
+      <div class="chips three">
+        <div class="lang on" data-lang="ara"><b>عربي</b><small>+٠.٧ م.ب</small></div>
+        <div class="lang" data-lang="eng"><b>إنجليزي</b><small>+٣.٠ م.ب</small></div>
+        <div class="lang" data-lang="both"><b>الاتنين</b><small>+٣.٧ م.ب</small></div>
+        <div class="lang" data-lang="mix"><b>عربي وروسي</b><small>+١١.٨ م.ب</small></div>
+      </div>
+    </div>
+    <div class="group">
+      <div class="label">المحرك</div>
+      <div class="chips">
+        <div class="eng on" data-engine="auto"><b>تلقائي</b><small>يقرأ بمحركين ويختار الأفضل</small></div>
+        <div class="eng" data-engine="tess"><b>Tesseract</b><small>أسرع، ويقرأ الصورة كاملة</small></div>
+        <div class="eng" data-engine="ppocr"><b>PP-OCR عربي</b><small>PaddleOCR، تحميل أول مرة ≈ ٢٥ م.ب</small></div>
+        <div class="eng" data-engine="ru"><b>PP-OCR روسي</b><small>لصفحات سيريلية بالكامل</small></div>
+        <div class="eng" data-engine="waraqa"><b>Waraqa</b><small>تحميل ≈ ٢٩ م.ب، أبطأ</small></div>
+      </div>
+    </div>
+    <p class="note" style="margin-top:14px">المدعوم: صور (JPG، PNG، WebP، BMP، GIF) وملفات PDF بعدد صفحات. مش مدعوم: Word، Excel، RAR، ZIP، TXT.</p>
+  </details>
+
+  <section class="result" id="outcard">
+  <div class="badges">
+    <span class="pill plain" id="timing"></span>
     <span class="pill" id="winner" style="display:none"></span>
-    <button id="swap" style="display:none">شوف نتيجة المحرك التاني</button>
   </div>
-  <div class="note" id="why" style="display:none;margin-bottom:8px"></div>
+  <p class="why" id="why" style="display:none"></p>
   <textarea id="edit" dir="rtl" spellcheck="false"></textarea>
   <div id="text" dir="rtl"></div>
-  <input class="search" id="search" placeholder="ابحث في النص…" style="margin-top:10px">
+  <div class="tools">
+    <button class="primary" id="copy"><svg class="i"><use href="#i-copy"/></svg>نسخ النص</button>
+    <button id="swap" style="display:none">المحرك التاني</button>
+    <button id="reset">صفحة جديدة</button>
+  </div>
+  <input class="search" id="search" placeholder="ابحث في النص…">
   <div class="meta" id="meta"></div>
 </div>
 
-<div class="card note">
-  <b>ما يُحمَّل ومتى:</b> صفحة التطبيق نفسها صغيرة (حوالي ١٥٠ ك.ب). عند أول ضغطة على محرك يتم تحميل ملفاته من نفس الموقع ثم تُخزَّن على الجهاز:
-  Tesseract: المحرك ٢.٨ م.ب + بيانات اللغة (عربي ٠.٧ م.ب، إنجليزي ٢.٠ م.ب، الاتنين ٢.٧ م.ب) = من ٣.٥ إلى ٥.٥ م.ب. Waraqa ≈ ٢٩ م.ب (نموذج ١٤.٤ م.ب + محرك ONNX ١٤.٨ م.ب) وعربي فقط.
-  بعد أول قراءة يعمل التطبيق بدون إنترنت.
-</div>
+<p class="note foot">مفيش رفع لأي صورة أو ملف، ومفيش حساب. الصفحة بتشتغل أوفلاين بعد أول تحميل.</p>
 
 <script>
 window.CDN = {
@@ -737,6 +820,21 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
   const bar = $('#bar');
   const barFill = bar.querySelector('i');
   const outCard = $('#outcard');
+  const workEl = $('#work');
+  const emptyEl = $('#empty');
+
+  /* theme */
+  const themeBtn = $('#theme');
+  const setTheme = (dark) => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    themeBtn.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon');
+    try { localStorage.setItem('ocr-theme', dark ? 'dark' : 'light'); } catch (e) {}
+  };
+  try {
+    const saved = localStorage.getItem('ocr-theme');
+    setTheme(saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches);
+  } catch (e) { setTheme(false); }
+  themeBtn.addEventListener('click', () => setTheme(document.documentElement.dataset.theme !== 'dark'));
   const editEl = $('#edit');
   const textEl = $('#text');
   const searchEl = $('#search');
@@ -778,6 +876,7 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
       engineName = el.dataset.engine;
       setStatus(engineName === 'auto' ? 'تلقائي: يقرأ بمحركين ويختار الأفضل.'
         : engineName === 'tess' ? 'محرك Tesseract.'
+        : engineName === 'ru' ? 'محرك PP-OCR الروسي: للصفحات السيريلية.'
         : engineName === 'waraqa' ? 'محرك Waraqa: يحتاج صورة الصفحة كاملة، وبدون قص قد يخطئ.'
         : 'محرك PP-OCR العربي: يقرأ الصفحة كاملة بنفسه.');
     });
@@ -902,6 +1001,67 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     return { canvas: out, angle: bestAngle };
   }
 
+  const PPOCR_CY_URL = 'https://cdn.jsdelivr.net/npm/ppu-paddle-ocr@6.12.0/web/+esm';
+  let ppocrCy = null;
+
+  async function ensurePpocrCy() {
+    if (ppocrCy) return ppocrCy;
+    setStatus('تحميل محرك PP-OCR الروسي (≈ ٨ م.ب، مرة واحدة)…');
+    setProgress(null);
+    const mod = await import(PPOCR_CY_URL);
+    const svc = new mod.PaddleOcrService({
+      model: mod.V5_CYRILLIC_MOBILE_MODEL,
+      session: { executionProviders: ['wasm'], graphOptimizationLevel: 'all' },
+      detection: { paddingVertical: 0.05, paddingHorizontal: 0.2 },
+      recognition: { mainThreadYieldMs: 16 },
+    });
+    await svc.initialize();
+    ppocrCy = svc;
+    return svc;
+  }
+
+  /* One page, two scripts. Detect and read with the Arabic model, then re-read every
+     line with the Cyrillic model and keep whichever reading is more confident. The
+     unit of the decision is the line, so a sentence that mixes both scripts inside
+     one line still goes to a single model. */
+  async function ppocrMixed(canvas) {
+    const ar = await ensurePpocr();
+    const cy = await ensurePpocrCy();
+    const paper = cropToPaper(canvas);
+    const straight = deskewPage(paper || canvas);
+    window.__SKEW = straight.angle;
+    setStatus('بقرأ الصفحة بالعربي…');
+    const res = await ar.recognize(straight.canvas);
+    const groups = res.lines || [];
+    const src = straight.canvas;
+    const out = [];
+    let ru = 0;
+    for (const segs of groups) {
+      if (!segs || !segs.length) continue;
+      const text0 = segs.map((s) => s.text).join(' ');
+      const conf0 = segs.reduce((a, s) => a + (s.confidence || 0), 0) / segs.length;
+      const padX = 12, padY = 6;
+      const x0 = Math.min(...segs.map((s) => s.box.x)) - padX;
+      const y0 = Math.min(...segs.map((s) => s.box.y)) - padY;
+      const x1 = Math.max(...segs.map((s) => s.box.x + s.box.width)) + padX;
+      const y1 = Math.max(...segs.map((s) => s.box.y + s.box.height)) + padY;
+      const crop = document.createElement('canvas');
+      crop.width = Math.max(1, Math.round(x1 - x0));
+      crop.height = Math.max(1, Math.round(y1 - y0));
+      crop.getContext('2d').drawImage(src, x0, y0, crop.width, crop.height, 0, 0, crop.width, crop.height);
+      let text = text0;
+      let isRu = false;
+      try {
+        const r2 = await cy.recognize(crop, { strategy: 'per-line' });
+        if (r2 && r2.text && (r2.confidence || 0) > conf0 + 0.05) { text = r2.text; isRu = true; }
+      } catch (e) {}
+      if (isRu) ru++;
+      out.push({ text: text.split('\n').map((l) => (window.OCRBidi ? OCRBidi.logicalFromVisual(l) : l)).join('\n'), isRu });
+    }
+    const text = out.map((l) => l.text).join('\n');
+    return { text: cleanText(text), nLines: out.length, ru };
+  }
+
   /* The detector loses small print when the page is a small part of a phone photo,
      so cut the bright page out of the frame. Returns null when the paper already
      fills the picture (a clean render or a tight crop), where cutting only hurts. */
@@ -987,7 +1147,7 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
 
   function cleanText(text) {
     const lines = (text || '').split('\n');
-    const kept = lines.filter((l) => /[\u0621-\u064A\u0660-\u0669A-Za-z]/.test(l) || l.trim().length === 0);
+    const kept = lines.filter((l) => /[\u0621-\u064A\u0660-\u0669A-Za-z\u0400-\u04FF]/.test(l) || l.trim().length === 0);
     return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
@@ -1022,11 +1182,16 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     if (!auto) return;
     const other = auto.shown === 'tess' ? 'ppocr' : 'tess';
     editEl.value = auto[auto.shown].text;
-    let badge = 'المحرك: ' + ENGINE_LABEL[auto.shown];
-    if (auto.weak) badge = 'النتيجة ضعيفة في الاتنين — دي أقربها (' + ENGINE_LABEL[auto.winner] + ')';
-    else if (auto.close) badge = 'الاتنين متقاربين — اخترت ' + ENGINE_LABEL[auto.winner] + ' لأنه أسرع';
-    else if (auto.shown === auto.winner) badge = 'الفائز: ' + ENGINE_LABEL[auto.winner];
-    else badge = 'بتشوف نتيجة ' + ENGINE_LABEL[auto.shown] + ' (مش اللي اخترتها)';
+    let badge;
+    if (auto.shown !== auto.winner) {
+      badge = 'بتشوف نتيجة ' + ENGINE_LABEL[auto.shown] + ' (مش اللي اخترتها)';
+    } else if (auto.weak) {
+      badge = 'النتيجة ضعيفة في الاتنين — دي أقربها (' + ENGINE_LABEL[auto.winner] + ')';
+    } else if (auto.close) {
+      badge = 'الاتنين متقاربين — اخترت ' + ENGINE_LABEL[auto.winner] + ' لأنه أسرع';
+    } else {
+      badge = 'الفائز: ' + ENGINE_LABEL[auto.winner];
+    }
     winnerEl.textContent = badge;
     winnerEl.style.display = 'inline-block';
     if (auto[other]) {
@@ -1042,24 +1207,99 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
       (auto.shown === 'ppocr' ? 'PP-OCR مع تعديل الميل' : 'Tesseract');
   }
 
-  async function run(file) {
-    outCard.style.display = 'none';
-    const bitmap = await createImageBitmap(file);
-    preview.src = URL.createObjectURL(file);
-    preview.style.display = 'block';
-    const { canvas, scaled } = prepare(bitmap);
+  /* ---------- input kinds and PDF ---------- */
+  function fileKind(file) {
+    const name = (file.name || '').toLowerCase();
+    const type = file.type || '';
+    if (type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
+    if (type.startsWith('image/')) return 'image';
+    if (/\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/.test(name)) return 'image';
+    return 'unsupported';
+  }
+
+  const UNSUPPORTED = 'الملف ده مش مدعوم. المدعوم: صور (JPG، PNG، WebP، BMP، GIF) وملفات PDF. Word وExcel وRAR وZIP وTXT مش مدعومة — حوّلها PDF أو صوّرها.';
+
+  async function ensurePdfjs() {
+    if (window.__pdfjs) return window.__pdfjs;
+    setStatus('تحميل قارئ PDF (مرة واحدة ≈ ١.٧ م.ب)…');
+    const lib = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.min.mjs');
+    lib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.worker.min.mjs';
+    window.__pdfjs = lib;
+    return lib;
+  }
+
+  async function renderPdfPage(page, targetWidth) {
+    const base = page.getViewport({ scale: 1 });
+    const scale = Math.max(0.5, Math.min(3, targetWidth / base.width));
+    const vp = page.getViewport({ scale });
+    const c = document.createElement('canvas');
+    c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvas: c, canvasContext: ctx, viewport: vp }).promise;
+    return c;
+  }
+
+  async function pdfPageText(page) {
+    try {
+      const tc = await page.getTextContent();
+      const items = tc.items.filter((i) => typeof i.str === 'string' && i.str.trim() !== '');
+      if (!items.length) return '';
+      // Place every glyph by its position: group into lines by y, then order by x
+      // (right to left for Arabic), and only insert a space where the gap says so.
+      const rows = new Map();
+      for (const it of items) {
+        const y = Math.round(it.transform[5] / 4) * 4;
+        if (!rows.has(y)) rows.set(y, []);
+        rows.get(y).push(it);
+      }
+      const lines = [...rows.entries()].sort((a, b) => b[0] - a[0]).map(([, arr]) => {
+        const rtl = arr.some((it) => /[\u0621-\u064A]/.test(it.str));
+        arr.sort((a, b) => (rtl ? b.transform[4] - a.transform[4] : a.transform[4] - b.transform[4]));
+        let out = '';
+        let prevX = null;
+        let prevW = 0;
+        for (const it of arr) {
+          const x = it.transform[4];
+          const size = Math.abs(it.transform[0]) || 10;
+          const w = it.width || 0;
+          // distance from the previous glyph's trailing edge to this one
+          const gap = prevX === null ? 0 : (rtl ? prevX - x - w : x - prevX - prevW);
+          if (prevX !== null && gap > size * 0.18) out += ' ';
+          out += it.str;
+          prevX = x;
+          prevW = w;
+        }
+        return out;
+      });
+      // The layer stores shaped glyphs; NFKC turns them back into ordinary letters.
+      return lines.join('\n').normalize('NFKC').replace(/[ \t]+/g, ' ').trim();
+    } catch (e) { return ''; }
+  }
+
+  function hasTextLayer(t) {
+    if (!t) return false;
+    return ((t.match(/[\u0621-\u064A\u0660-\u0669A-Za-z]/g) || []).length) >= 60;
+  }
+
+  /* ---------- one engine pass over a canvas ---------- */
+  async function recognizeCanvas(canvas) {
     const imgData = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-    setStatus('جارٍ القراءة…');
     const t0 = performance.now();
     let text = '';
     let nLines = 0;
     auto = null;
+    if (langName === 'mix') {
+      setStatus('بقرأ الصفحة بالعربي والروسي سطر سطر…');
+      const m = await ppocrMixed(canvas);
+      return { text: m.text, nLines: m.nLines, ms: performance.now() - t0, auto: null,
+        extra: { badge: 'PP-OCR عربي + روسي — سطر سطر', meta: m.ru ? (m.ru + ' سطر روسي') : 'مفيش سطور روسي' } };
+    }
     if (engineName === 'auto') {
       const wantPpocr = langName !== 'eng';
       setStatus('تلقائي: بقرأ بـ Tesseract…');
       const a = await tessText(imgData);
-      text = a.text;
-      nLines = a.nLines;
+      text = a.text; nLines = a.nLines;
       let b = null;
       if (wantPpocr) {
         setStatus('تلقائي: بقرأ بـ PP-OCR كمان للمقارنة…');
@@ -1071,52 +1311,134 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
         auto.qt = qt; auto.qp = qp;
         auto.close = Math.abs(qt - qp) < 0.5;
         auto.winner = qp > qt ? 'ppocr' : 'tess';
-        if (auto.close) auto.winner = 'tess';           // near tie: keep the faster engine
+        if (auto.close) auto.winner = 'tess';
         auto.weak = Math.max(qt, qp) < 62;
         auto.shown = auto.winner;
-        text = b.text && auto.winner === 'ppocr' ? b.text : a.text;
+        text = auto.winner === 'ppocr' ? b.text : a.text;
         nLines = auto.winner === 'ppocr' ? b.nLines : a.nLines;
       }
       window.__AUTO = { qt: auto.qt, qp: auto.qp, winner: auto.winner, close: auto.close, weak: auto.weak,
         tessChars: a.text.length, ppChars: b ? b.text.length : 0 };
     } else if (engineName === 'tess') {
       const a = await tessText(imgData);
-      text = a.text;
-      nLines = a.nLines;
+      text = a.text; nLines = a.nLines;
+    } else if (engineName === 'ru') {
+      setStatus('جارٍ القراءة بمحرك PP-OCR الروسي…');
+      const paper = cropToPaper(canvas);
+      const straight = deskewPage(paper || canvas);
+      const cy = await ensurePpocrCy();
+      const res = await cy.recognize(straight.canvas);
+      const raw = (res.text || '').split('\n');
+      text = cleanText(raw.map((l) => (window.OCRBidi ? OCRBidi.logicalFromVisual(l) : l)).join('\n'));
+      nLines = raw.filter((l) => l.trim()).length;
     } else if (engineName === 'ppocr') {
       setStatus('جارٍ القراءة بمحرك PP-OCR…');
       const b = await ppocrText(canvas);
-      text = b.text;
-      nLines = b.nLines;
+      text = b.text; nLines = b.nLines;
     } else {
       const eng = await ensureWaraqa();
       const res = await eng.recognize(imgData, { maxDim: 2000 });
-      text = res.text;
-      nLines = res.nLines;
+      text = res.text; nLines = res.nLines;
     }
-    const ms = performance.now() - t0;
-    setProgress(null);
-    if (!text) {
-      setStatus('لم أجد نصاً في الصورة. جرّب صورة أوضح أو أقرب.');
-      return;
+    return { text, nLines, ms: performance.now() - t0, auto };
+  }
+
+  /* ---------- show one result ---------- */
+  function showResult(r, canvas, extra) {
+    if (!r.text) {
+      setStatus('لم أجد نصاً في الصفحة. جرّب صورة أوضح أو أقرب.');
+      return false;
     }
-    editEl.value = text;
+    editEl.value = r.text;
     editEl.style.display = 'block';
     textEl.style.display = 'none';
     searchEl.value = '';
-    outCard.style.display = 'block';
-    timingEl.textContent = (ms / 1000).toFixed(1) + ' ث';
-    if (auto) {
+    outCard.style.display = 'block'; outCard.classList.add('on');
+    timingEl.textContent = r.ms ? (r.ms / 1000).toFixed(1) + ' ث' : 'فوري';
+    if (r.auto) {
       renderAuto();
     } else {
-      winnerEl.style.display = 'none';
       swapEl.style.display = 'none';
       whyEl.style.display = 'none';
+      winnerEl.style.display = 'none';
+      if (extra && extra.badge) {
+        winnerEl.textContent = extra.badge;
+        winnerEl.style.display = 'inline-block';
+      }
     }
-    metaEl.textContent = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean).length + ' كلمة · ' +
-      nLines + ' سطر · ' + (scaled !== 1 ? ('تكبير ×' + scaled.toFixed(1) + ' · ') : '') +
-      canvas.width + '×' + canvas.height + ' بكسل';
+    const words = r.text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean).length;
+    metaEl.textContent = words + ' كلمة · ' + r.nLines + ' سطر' +
+      (extra && extra.meta ? ' · ' + extra.meta : '') +
+      (canvas ? ' · ' + canvas.width + '×' + canvas.height + ' بكسل' : '');
     setStatus('تم.');
+    return true;
+  }
+
+  /* ---------- PDF: page by page ---------- */
+  let pdfDoc = null, pdfPageNo = 1, pdfKey = null, currentFile = null;
+  const pageCache = new Map();
+  const pdfNav = $('#pdfnav'), pageInfo = $('#pageinfo');
+
+  function paintPageNav() {
+    pdfNav.style.display = pdfDoc ? 'flex' : 'none';
+    if (!pdfDoc) return;
+    pageInfo.textContent = 'صفحة ' + pdfPageNo + ' من ' + pdfDoc.numPages;
+    $('#prevpage').disabled = pdfPageNo <= 1;
+    $('#nextpage').disabled = pdfPageNo >= pdfDoc.numPages;
+  }
+
+  async function runPdf(file, wanted) {
+    const key = file.name + ':' + file.size + ':' + file.lastModified;
+    if (!pdfDoc || pdfKey !== key) {
+      setStatus('فتح ملف PDF…');
+      const lib = await ensurePdfjs();
+      pdfDoc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+      pdfKey = key;
+      pdfPageNo = 1;
+      pageCache.clear();
+    }
+    if (wanted) pdfPageNo = Math.max(1, Math.min(pdfDoc.numPages, wanted));
+    paintPageNav();
+    const cached = pageCache.get(pdfPageNo);
+    const page = await pdfDoc.getPage(pdfPageNo);
+    const canvas = await renderPdfPage(page, 2000);
+    preview.src = canvas.toDataURL('image/jpeg', 0.85);
+    preview.style.display = 'block';
+    if (cached) { showResult(cached, canvas, cached.extra || null); return; }
+    const nativeText = await pdfPageText(page);
+    if (hasTextLayer(nativeText)) {
+      // The file already carries its text: read it, do not guess at pixels.
+      const r = { text: cleanText(nativeText), nLines: Math.max(1, nativeText.split(/\n/).length), ms: 0, auto: null,
+        extra: { badge: 'نص الملف الأصلي — مش OCR', meta: 'من طبقة نص PDF' } };
+      pageCache.set(pdfPageNo, r);
+      showResult(r, canvas, r.extra);
+      return;
+    }
+    setStatus('صفحة ' + pdfPageNo + ' من ' + pdfDoc.numPages + ' — مفيش طبقة نص، بقرأها كصورة…');
+    const r = await recognizeCanvas(canvas);
+    pageCache.set(pdfPageNo, r);
+    showResult(r, canvas, r.extra || null);
+  }
+
+  /* ---------- entry point for every input ---------- */
+  async function run(file) {
+    outCard.style.display = 'none';
+    currentFile = file;
+    const kind = fileKind(file);
+    if (kind === 'unsupported') {
+      pdfDoc = null; paintPageNav();
+      setStatus(UNSUPPORTED);
+      return;
+    }
+    if (kind === 'pdf') { await runPdf(file, 1); return; }
+    pdfDoc = null; paintPageNav();
+    const bitmap = await createImageBitmap(file);
+    preview.src = URL.createObjectURL(file);
+    preview.style.display = 'block';
+    const { canvas, scaled } = prepare(bitmap);
+    setStatus('جارٍ القراءة…');
+    const r = await recognizeCanvas(canvas);
+    showResult(r, canvas, r.extra || (scaled !== 1 ? { meta: 'تكبير ×' + scaled.toFixed(1) } : null));
   }
 
   swapEl.addEventListener('click', () => {
@@ -1126,17 +1448,24 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     renderAuto();
   });
 
-  fileInput.addEventListener('change', async (e) => {
-    const f = e.target.files && e.target.files[0];
+  async function handleFile(f) {
     if (!f) return;
+    workEl.classList.add('on');
+    emptyEl.style.display = 'none';
     if (lastUrl) URL.revokeObjectURL(lastUrl);
+    setProgress(null);
     try {
       await run(f);
     } catch (err) {
       setProgress(null);
       setStatus('خطأ: ' + (err && err.message ? err.message : err));
     }
-  });
+  }
+
+  fileInput.addEventListener('change', (e) => handleFile(e.target.files && e.target.files[0]));
+  $('#fileup').addEventListener('change', (e) => handleFile(e.target.files && e.target.files[0]));
+  $('#prevpage').addEventListener('click', () => { if (pdfDoc && currentFile) runPdf(currentFile, pdfPageNo - 1).catch((err) => setStatus('خطأ: ' + err.message)); });
+  $('#nextpage').addEventListener('click', () => { if (pdfDoc && currentFile) runPdf(currentFile, pdfPageNo + 1).catch((err) => setStatus('خطأ: ' + err.message)); });
 
   $('#copy').addEventListener('click', async () => {
     try {
@@ -1149,7 +1478,12 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
   });
 
   $('#reset').addEventListener('click', () => {
+    workEl.classList.remove('on');
+    emptyEl.style.display = 'block';
+    outCard.classList.remove('on');
     fileInput.value = '';
+    $('#fileup').value = '';
+    pdfDoc = null; pdfKey = null; pageCache.clear(); paintPageNav();
     outCard.style.display = 'none';
     preview.style.display = 'none';
     setStatus('جاهز.');
