@@ -1022,11 +1022,16 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     if (!auto) return;
     const other = auto.shown === 'tess' ? 'ppocr' : 'tess';
     editEl.value = auto[auto.shown].text;
-    let badge = 'المحرك: ' + ENGINE_LABEL[auto.shown];
-    if (auto.weak) badge = 'النتيجة ضعيفة في الاتنين — دي أقربها (' + ENGINE_LABEL[auto.winner] + ')';
-    else if (auto.close) badge = 'الاتنين متقاربين — اخترت ' + ENGINE_LABEL[auto.winner] + ' لأنه أسرع';
-    else if (auto.shown === auto.winner) badge = 'الفائز: ' + ENGINE_LABEL[auto.winner];
-    else badge = 'بتشوف نتيجة ' + ENGINE_LABEL[auto.shown] + ' (مش اللي اخترتها)';
+    let badge;
+    if (auto.shown !== auto.winner) {
+      badge = 'بتشوف نتيجة ' + ENGINE_LABEL[auto.shown] + ' (مش اللي اخترتها)';
+    } else if (auto.weak) {
+      badge = 'النتيجة ضعيفة في الاتنين — دي أقربها (' + ENGINE_LABEL[auto.winner] + ')';
+    } else if (auto.close) {
+      badge = 'الاتنين متقاربين — اخترت ' + ENGINE_LABEL[auto.winner] + ' لأنه أسرع';
+    } else {
+      badge = 'الفائز: ' + ENGINE_LABEL[auto.winner];
+    }
     winnerEl.textContent = badge;
     winnerEl.style.display = 'inline-block';
     if (auto[other]) {
