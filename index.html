@@ -76,7 +76,11 @@
 <div class="card">
   <div class="note" style="margin-bottom:8px">اختر المحرك:</div>
   <div class="engines">
-    <div class="eng on" data-engine="tess">
+    <div class="eng on" data-engine="auto">
+      <b>تلقائي</b>
+      <small>يقرأ بمحركين ويختار الأفضل. أبطأ، ومحتاج تحميل PP-OCR مرة واحدة</small>
+    </div>
+    <div class="eng" data-engine="tess">
       <b>Tesseract</b>
       <small>أسرع، ويقرأ الصورة كاملة بدون قص. المحرك نفسه ٢.٨ م.ب + ملف اللغة فوق</small>
     </div>
@@ -96,7 +100,10 @@
     <button class="primary" id="copy">نسخ النص</button>
     <button id="reset">صورة جديدة</button>
     <span class="pill" id="timing"></span>
+    <span class="pill" id="winner" style="display:none"></span>
+    <button id="swap" style="display:none">شوف نتيجة المحرك التاني</button>
   </div>
+  <div class="note" id="why" style="display:none;margin-bottom:8px"></div>
   <textarea id="edit" dir="rtl" spellcheck="false"></textarea>
   <div id="text" dir="rtl"></div>
   <input class="search" id="search" placeholder="ابحث في النص…" style="margin-top:10px">
@@ -736,12 +743,16 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
   const metaEl = $('#meta');
   const timingEl = $('#timing');
 
-  let engineName = 'tess';
+  let engineName = 'auto';
   let langName = 'ara';
   let tess = null;
   let waraqa = null;
   let ppocr = null;
   let lastUrl = null;
+  let auto = null;
+  const winnerEl = $('#winner');
+  const swapEl = $('#swap');
+  const whyEl = $('#why');
 
   function setStatus(s) { statusEl.textContent = s; }
   function setProgress(p) {
@@ -765,7 +776,8 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
       document.querySelectorAll('.eng').forEach((e) => e.classList.remove('on'));
       el.classList.add('on');
       engineName = el.dataset.engine;
-      setStatus(engineName === 'tess' ? 'محرك Tesseract.'
+      setStatus(engineName === 'auto' ? 'تلقائي: يقرأ بمحركين ويختار الأفضل.'
+        : engineName === 'tess' ? 'محرك Tesseract.'
         : engineName === 'waraqa' ? 'محرك Waraqa: يحتاج صورة الصفحة كاملة، وبدون قص قد يخطئ.'
         : 'محرك PP-OCR العربي: يقرأ الصفحة كاملة بنفسه.');
     });
@@ -958,6 +970,78 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     return { canvas: c, scaled: scale };
   }
 
+  /* Quality is a judgement about the text itself, not a comparison with the truth:
+     how much of it is characters a page would actually contain, and how little of it
+     is fragments. Two engines can both score high while one is still wrong. */
+  function quality(text) {
+    const t = (text || '').replace(/\s+/g, ' ').trim();
+    if (!t) return 0;
+    const chars = [...t];
+    const good = chars.filter((c) => /[\u0621-\u064A\u0660-\u0669A-Za-z0-9 .,،؛:!?()\-%\/]/.test(c)).length / chars.length;
+    const toks = t.split(' ').filter(Boolean);
+    const short = toks.filter((w) => w.length <= 2).length / Math.max(1, toks.length);
+    const meanLen = toks.reduce((a, w) => a + w.length, 0) / Math.max(1, toks.length);
+    const arabic = (t.match(/[\u0621-\u064A]/g) || []).length / Math.max(1, chars.length);
+    return 100 * (0.45 * good + 0.35 * (1 - short) + 0.12 * Math.min(1, meanLen / 4.5) + 0.08 * Math.min(1, arabic * 3));
+  }
+
+  function cleanText(text) {
+    const lines = (text || '').split('\n');
+    const kept = lines.filter((l) => /[\u0621-\u064A\u0660-\u0669A-Za-z]/.test(l) || l.trim().length === 0);
+    return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  async function tessText(imgData) {
+    let eng = await ensureTess(langName);
+    const res = await eng.recognize(imgData);
+    let text = res.text, nLines = res.nLines;
+    if (langName === 'both' && (res.conf || 0) < 0.8) {
+      setStatus('جارٍ تجربة الإنجليزية…');
+      eng = await ensureTess('eng');
+      const res2 = await eng.recognize(imgData);
+      if (res2.text && (res2.conf || 0) > (res.conf || 0)) { text = res2.text; nLines = res2.nLines; }
+    }
+    return { text: cleanText(text), nLines };
+  }
+
+  async function ppocrText(canvas) {
+    const eng = await ensurePpocr();
+    const paper = cropToPaper(canvas);
+    const straight = deskewPage(paper || canvas);
+    window.__SKEW = straight.angle;
+    const res = await eng.recognize(straight.canvas);
+    // PP-OCR hands back each line in visual order; turn it into reading order.
+    const raw = (res.text || '').split('\n');
+    const text = raw.map((l) => (window.OCRBidi ? OCRBidi.logicalFromVisual(l) : l)).join('\n');
+    return { text: cleanText(text), nLines: raw.filter((l) => l.trim()).length, skew: straight.angle };
+  }
+
+  const ENGINE_LABEL = { tess: 'Tesseract', ppocr: 'PP-OCR عربي', waraqa: 'Waraqa' };
+
+  function renderAuto() {
+    if (!auto) return;
+    const other = auto.shown === 'tess' ? 'ppocr' : 'tess';
+    editEl.value = auto[auto.shown].text;
+    let badge = 'المحرك: ' + ENGINE_LABEL[auto.shown];
+    if (auto.weak) badge = 'النتيجة ضعيفة في الاتنين — دي أقربها (' + ENGINE_LABEL[auto.winner] + ')';
+    else if (auto.close) badge = 'الاتنين متقاربين — اخترت ' + ENGINE_LABEL[auto.winner] + ' لأنه أسرع';
+    else if (auto.shown === auto.winner) badge = 'الفائز: ' + ENGINE_LABEL[auto.winner];
+    else badge = 'بتشوف نتيجة ' + ENGINE_LABEL[auto.shown] + ' (مش اللي اخترتها)';
+    winnerEl.textContent = badge;
+    winnerEl.style.display = 'inline-block';
+    if (auto[other]) {
+      swapEl.textContent = 'شوف نتيجة ' + ENGINE_LABEL[other];
+      swapEl.style.display = 'inline-block';
+    } else {
+      swapEl.style.display = 'none';
+    }
+    whyEl.textContent = '«الأفضل» هنا حكم على شكل النص — نسبة الحروف المفهومة وقلة الكلمات المقطّعة — مش مقارنة بنص أصلي، فممكن يختار غلط لو الاتنين وحشين.';
+    whyEl.style.display = 'block';
+    const w = editEl.value.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean).length;
+    metaEl.textContent = w + ' كلمة · ' + auto[auto.shown].nLines + ' سطر · ' +
+      (auto.shown === 'ppocr' ? 'PP-OCR مع تعديل الميل' : 'Tesseract');
+  }
+
   async function run(file) {
     outCard.style.display = 'none';
     const bitmap = await createImageBitmap(file);
@@ -969,32 +1053,41 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     const t0 = performance.now();
     let text = '';
     let nLines = 0;
-    if (engineName === 'tess') {
-      let eng = await ensureTess(langName);
-      const res = await eng.recognize(imgData);
-      text = res.text;
-      nLines = res.nLines;
-      // "both": read Arabic first; if the page turns out to be Latin, read it again with English.
-      // "both": the Arabic pass first; if it is not confident (a Latin page read with Arabic
-      // data scores badly), read again with English and keep whichever is more confident.
-      if (langName === 'both' && (res.conf || 0) < 0.8) {
-        setStatus('جارٍ تجربة الإنجليزية…');
-        eng = await ensureTess('eng');
-        const res2 = await eng.recognize(imgData);
-        if (res2.text && (res2.conf || 0) > (res.conf || 0)) { text = res2.text; nLines = res2.nLines; }
+    auto = null;
+    if (engineName === 'auto') {
+      const wantPpocr = langName !== 'eng';
+      setStatus('تلقائي: بقرأ بـ Tesseract…');
+      const a = await tessText(imgData);
+      text = a.text;
+      nLines = a.nLines;
+      let b = null;
+      if (wantPpocr) {
+        setStatus('تلقائي: بقرأ بـ PP-OCR كمان للمقارنة…');
+        try { b = await ppocrText(canvas); } catch (e) { b = null; }
       }
+      auto = { tess: a, ppocr: b, shown: 'tess', winner: 'tess', weak: false, close: false };
+      if (b) {
+        const qt = quality(a.text), qp = quality(b.text);
+        auto.qt = qt; auto.qp = qp;
+        auto.close = Math.abs(qt - qp) < 0.5;
+        auto.winner = qp > qt ? 'ppocr' : 'tess';
+        if (auto.close) auto.winner = 'tess';           // near tie: keep the faster engine
+        auto.weak = Math.max(qt, qp) < 62;
+        auto.shown = auto.winner;
+        text = b.text && auto.winner === 'ppocr' ? b.text : a.text;
+        nLines = auto.winner === 'ppocr' ? b.nLines : a.nLines;
+      }
+      window.__AUTO = { qt: auto.qt, qp: auto.qp, winner: auto.winner, close: auto.close, weak: auto.weak,
+        tessChars: a.text.length, ppChars: b ? b.text.length : 0 };
+    } else if (engineName === 'tess') {
+      const a = await tessText(imgData);
+      text = a.text;
+      nLines = a.nLines;
     } else if (engineName === 'ppocr') {
-      const eng = await ensurePpocr();
       setStatus('جارٍ القراءة بمحرك PP-OCR…');
-      const paper = cropToPaper(canvas);
-      const straight = deskewPage(paper || canvas);
-      window.__SKEW = straight.angle; window.__SRC = (paper||canvas).width + 'x' + (paper||canvas).height;
-      const res = await eng.recognize(straight.canvas);
-      // PP-OCR hands back each line in visual order (left to right); turn it back
-      // into reading order the same way the Tesseract path does.
-      const raw = (res.text || '').split('\n');
-      text = raw.map((l) => (window.OCRBidi ? OCRBidi.logicalFromVisual(l) : l)).join('\n');
-      nLines = raw.filter((l) => l.trim()).length;
+      const b = await ppocrText(canvas);
+      text = b.text;
+      nLines = b.nLines;
     } else {
       const eng = await ensureWaraqa();
       const res = await eng.recognize(imgData, { maxDim: 2000 });
@@ -1003,11 +1096,6 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     }
     const ms = performance.now() - t0;
     setProgress(null);
-    // Drop lines that carry no letters at all: page borders and table rules come out as
-    // runs of digits and punctuation, and they are never what the reader wants.
-    const lines = (text || '').split('\n');
-    const kept = lines.filter((l) => /[\u0621-\u064A\u0660-\u0669A-Za-z]/.test(l) || l.trim().length === 0);
-    text = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
     if (!text) {
       setStatus('لم أجد نصاً في الصورة. جرّب صورة أوضح أو أقرب.');
       return;
@@ -1018,11 +1106,25 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     searchEl.value = '';
     outCard.style.display = 'block';
     timingEl.textContent = (ms / 1000).toFixed(1) + ' ث';
+    if (auto) {
+      renderAuto();
+    } else {
+      winnerEl.style.display = 'none';
+      swapEl.style.display = 'none';
+      whyEl.style.display = 'none';
+    }
     metaEl.textContent = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean).length + ' كلمة · ' +
       nLines + ' سطر · ' + (scaled !== 1 ? ('تكبير ×' + scaled.toFixed(1) + ' · ') : '') +
       canvas.width + '×' + canvas.height + ' بكسل';
     setStatus('تم.');
   }
+
+  swapEl.addEventListener('click', () => {
+    if (!auto) return;
+    auto.shown = auto.shown === 'tess' ? 'ppocr' : 'tess';
+    if (!auto[auto.shown]) auto.shown = auto.winner;
+    renderAuto();
+  });
 
   fileInput.addEventListener('change', async (e) => {
     const f = e.target.files && e.target.files[0];
