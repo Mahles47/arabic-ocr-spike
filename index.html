@@ -101,8 +101,8 @@
     font-size: 1.02rem; line-height: 2.05; resize: vertical; box-shadow: var(--shadow); }
   #text { display: none; white-space: pre-wrap; }
   #text mark { background: var(--accent); color: var(--accent-ink); border-radius: 3px; }
-  .tools { display: flex; gap: 8px; margin-top: 12px; }
-  .tools button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .tools button { flex: 1 1 120px; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
     background: var(--surface); border: 1px solid var(--line); color: var(--ink); border-radius: 12px;
     padding: 11px 12px; font-size: .9rem; }
   .tools button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
@@ -111,6 +111,8 @@
   .meta { color: var(--muted); font-size: .76rem; margin-top: 10px; font-variant-numeric: tabular-nums; }
   .note { font-size: .78rem; color: var(--muted); line-height: 1.8; }
   .foot { margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--line); }
+  #newpage { margin-top: 12px; background: transparent; border: 1px solid var(--line);
+    color: var(--muted); border-radius: 999px; padding: 9px 16px; font: inherit; font-size: .86rem; }
   .hidden { display: none !important; }
   @media (min-width: 560px) { .actions { grid-template-columns: 1fr 1fr; } }
 </style>
@@ -154,6 +156,7 @@
     <img id="preview" alt="">
     <div id="bar"><i></i></div>
     <div id="status">جاهز.</div>
+    <button id="newpage">صفحة جديدة</button>
   </section>
 
   <details class="settings">
@@ -191,6 +194,7 @@
   <div class="tools">
     <button class="primary" id="copy"><svg class="i"><use href="#i-copy"/></svg>نسخ النص</button>
     <button id="swap" style="display:none">المحرك التاني</button>
+    <button id="again" style="display:none">اقرأ الصفحة تاني</button>
     <button id="reset">صفحة جديدة</button>
   </div>
   <input class="search" id="search" placeholder="ابحث في النص…">
@@ -848,9 +852,21 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
   let ppocr = null;
   let lastUrl = null;
   let auto = null;
+  /* The page on screen right now, so another engine can read it again
+     without asking him to pick the file a second time. */
+  let currentBlob = null;
+  let currentName = '';
+  let currentCanvas = null;
+  let currentPageNo = 1;
+  let resultCache = new Map();
+  let restorePage = null;
+  let reading = false;
+  let pendingRead = false;
+  let persistTimer = null;
   const winnerEl = $('#winner');
   const swapEl = $('#swap');
   const whyEl = $('#why');
+  const againEl = $('#again');
 
   function setStatus(s) { statusEl.textContent = s; }
   function setProgress(p) {
@@ -859,26 +875,84 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     barFill.style.width = Math.round(Math.max(0, Math.min(1, p)) * 100) + '%';
   }
 
+  const LANG_LABEL = { ara: 'عربي', eng: 'إنجليزي', both: 'عربي وإنجليزي', mix: 'عربي وروسي' };
+  const ENGINE_IDS = ['auto', 'tess', 'ppocr', 'ru', 'waraqa'];
+  const LANG_IDS = ['ara', 'eng', 'both', 'mix'];
+
+  function paintChips() {
+    document.querySelectorAll('.lang').forEach((e) => e.classList.toggle('on', e.dataset.lang === langName));
+    document.querySelectorAll('.eng').forEach((e) => e.classList.toggle('on', e.dataset.engine === engineName));
+  }
+
+  function saveSettings() {
+    try {
+      localStorage.setItem('ocr-engine', engineName);
+      localStorage.setItem('ocr-lang', langName);
+    } catch (e) {}
+  }
+
+  /* ---------- choosing an engine or a language after a result exists ---------- */
+  function readKey() { return engineName + '|' + langName + (pdfDoc ? '|p' + pdfPageNo : ''); }
+
+  function engineLabelNow() { return ENGINE_LABEL[engineName] || (engineName === 'auto' ? 'تلقائي' : engineName); }
+
+  function afterChoice(label) {
+    if (!currentCanvas) {
+      setStatus('تمام، ' + label + '. اختار صورة أو PDF عشان نقرا.');
+      return;
+    }
+    const key = readKey();
+    if (resultCache.has(key)) {
+      const r = resultCache.get(key);
+      showResult(r, currentCanvas, r.extra || null);
+      setStatus('دي نتيجة محفوظة من ' + label + ' لنفس الصفحة. عايز قراءة جديدة؟ اضغط «اقرأ الصفحة تاني».');
+      return;
+    }
+    reread(label);
+  }
+
+  async function reread(label) {
+    if (!currentCanvas) { setStatus('مفيش صفحة مفتوحة.'); return; }
+    if (reading) { pendingRead = true; setStatus('استنى القراءة الحالية تخلص، وبعدها هقرا بـ ' + label + '…'); return; }
+    reading = true;
+    againEl.disabled = true;
+    try {
+      setStatus('بقرا نفس الصفحة بـ ' + label + '…');
+      const r = await recognizeCanvas(currentCanvas);
+      resultCache.set(readKey(), r);
+      if (pdfDoc) pageCache.set(pdfPageNo, r);
+      showResult(r, currentCanvas, r.extra || null);
+      if (r.text) setStatus('خلصت. النتيجة دي من ' + label + '.');
+      persistSoon();
+    } catch (err) {
+      setStatus('خطأ في القراءة بـ ' + label + ': ' + (err && err.message ? err.message : err));
+    } finally {
+      reading = false;
+      againEl.disabled = false;
+      if (pendingRead) { pendingRead = false; reread(engineLabelNow() + ' / ' + LANG_LABEL[langName]); }
+    }
+  }
+
   document.querySelectorAll('.lang').forEach((el) => {
     el.addEventListener('click', () => {
-      document.querySelectorAll('.lang').forEach((e) => e.classList.remove('on'));
-      el.classList.add('on');
+      const before = langName;
       langName = el.dataset.lang;
-      setStatus('اللغة: ' + (langName === 'ara' ? 'عربي' : langName === 'eng' ? 'إنجليزي' : 'عربي وإنجليزي') + '.');
-      if (tess) { tess.terminate(); tess = null; }
+      paintChips();
+      if (tess) { try { tess.terminate(); } catch (e) {} tess = null; }
+      saveSettings();
+      if (langName === before) return;
+      afterChoice(LANG_LABEL[langName]);
     });
   });
 
   document.querySelectorAll('.eng').forEach((el) => {
     el.addEventListener('click', () => {
-      document.querySelectorAll('.eng').forEach((e) => e.classList.remove('on'));
-      el.classList.add('on');
+      const before = engineName;
       engineName = el.dataset.engine;
-      setStatus(engineName === 'auto' ? 'تلقائي: يقرأ بمحركين ويختار الأفضل.'
-        : engineName === 'tess' ? 'محرك Tesseract.'
-        : engineName === 'ru' ? 'محرك PP-OCR الروسي: للصفحات السيريلية.'
-        : engineName === 'waraqa' ? 'محرك Waraqa: يحتاج صورة الصفحة كاملة، وبدون قص قد يخطئ.'
-        : 'محرك PP-OCR العربي: يقرأ الصفحة كاملة بنفسه.');
+      paintChips();
+      saveSettings();
+      if (engineName === before) return;
+      afterChoice(engineLabelNow());
     });
   });
 
@@ -1190,7 +1264,7 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     return { text: cleanText(text), nLines: raw.filter((l) => l.trim()).length, skew: straight.angle };
   }
 
-  const ENGINE_LABEL = { tess: 'Tesseract', ppocr: 'PP-OCR عربي', waraqa: 'Waraqa' };
+  const ENGINE_LABEL = { tess: 'Tesseract', ppocr: 'PP-OCR عربي', ru: 'PP-OCR روسي', waraqa: 'Waraqa' };
 
   function renderAuto() {
     if (!auto) return;
@@ -1368,6 +1442,8 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     textEl.style.display = 'none';
     searchEl.value = '';
     outCard.style.display = 'block'; outCard.classList.add('on');
+    againEl.style.display = 'inline-block';
+    persist().catch(() => {});
     timingEl.textContent = r.ms ? (r.ms / 1000).toFixed(1) + ' ث' : 'فوري';
     if (r.auto) {
       renderAuto();
@@ -1410,12 +1486,17 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
       pdfKey = key;
       pdfPageNo = 1;
       pageCache.clear();
+      if (restorePage) {
+        if (restorePage.result) pageCache.set(restorePage.pageNo, restorePage.result);
+        restorePage = null;
+      }
     }
     if (wanted) pdfPageNo = Math.max(1, Math.min(pdfDoc.numPages, wanted));
     paintPageNav();
     const cached = pageCache.get(pdfPageNo);
     const page = await pdfDoc.getPage(pdfPageNo);
     const canvas = await renderPdfPage(page, 2000);
+    currentCanvas = canvas; currentPageNo = pdfPageNo;
     preview.src = canvas.toDataURL('image/jpeg', 0.85);
     preview.style.display = 'block';
     if (cached) { showResult(cached, canvas, cached.extra || null); return; }
@@ -1438,6 +1519,8 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
   async function run(file) {
     outCard.style.display = 'none';
     currentFile = file;
+    currentBlob = file; currentName = file.name || '';
+    resultCache.clear(); restorePage = null; currentCanvas = null;
     const kind = fileKind(file);
     if (kind === 'unsupported') {
       pdfDoc = null; paintPageNav();
@@ -1450,10 +1533,14 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     preview.src = URL.createObjectURL(file);
     preview.style.display = 'block';
     const { canvas, scaled } = prepare(bitmap);
+    currentCanvas = canvas; currentPageNo = 1;
     setStatus('جارٍ القراءة…');
     const r = await recognizeCanvas(canvas);
+    resultCache.set(readKey(), r);
     showResult(r, canvas, r.extra || (scaled !== 1 ? { meta: 'تكبير ×' + scaled.toFixed(1) } : null));
   }
+
+  againEl.addEventListener('click', () => reread(engineLabelNow() + ' / ' + LANG_LABEL[langName]));
 
   swapEl.addEventListener('click', () => {
     if (!auto) return;
@@ -1491,7 +1578,10 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     }
   });
 
-  $('#reset').addEventListener('click', () => {
+  function resetAll() {
+    currentBlob = null; currentCanvas = null; currentName = ''; resultCache.clear(); restorePage = null;
+    againEl.style.display = 'none';
+    idbClear().catch(() => {});
     workEl.classList.remove('on');
     emptyEl.style.display = 'block';
     outCard.classList.remove('on');
@@ -1501,7 +1591,9 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     outCard.style.display = 'none';
     preview.style.display = 'none';
     setStatus('جاهز.');
-  });
+  }
+  $('#reset').addEventListener('click', resetAll);
+  $('#newpage').addEventListener('click', resetAll);
 
   /* Search: switch to a read-only view with matches highlighted. */
   function esc(s) { return s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
@@ -1529,9 +1621,118 @@ typeof exports=="object"&&typeof module=="object"&&(module.exports=ort);
     metaEl.textContent = hits ? (hits + ' نتيجة') : 'لا نتائج';
   });
 
+  /* ---------- staying put across a reload ----------
+     The page, its text and the chosen engine are kept on this device only:
+     the image blob in IndexedDB, the settings in localStorage. Nothing is
+     uploaded anywhere, and «صفحة جديدة» wipes it. */
+  const DB_NAME = 'ocr-local', DB_STORE = 'page';
+
+  function idbOpen() {
+    return new Promise((res, rej) => {
+      const rq = indexedDB.open(DB_NAME, 1);
+      rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains(DB_STORE)) rq.result.createObjectStore(DB_STORE); };
+      rq.onsuccess = () => res(rq.result);
+      rq.onerror = () => rej(rq.error);
+    });
+  }
+  async function idbPut(key, val) {
+    const db = await idbOpen();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(DB_STORE, 'readwrite');
+      tx.objectStore(DB_STORE).put(val, key);
+      tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error);
+    });
+  }
+  async function idbGet(key) {
+    const db = await idbOpen();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(DB_STORE, 'readonly');
+      const rq = tx.objectStore(DB_STORE).get(key);
+      rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
+    });
+  }
+  async function idbClear() {
+    const db = await idbOpen();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(DB_STORE, 'readwrite');
+      tx.objectStore(DB_STORE).clear();
+      tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error);
+    });
+  }
+
+  function persistSoon() {
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => { persist().catch(() => {}); }, 400);
+  }
+
+  async function persist() {
+    if (!currentBlob) return;
+    const results = {};
+    for (const [k, v] of resultCache) {
+      results[k] = { text: v.text, nLines: v.nLines, ms: v.ms, extra: v.extra || null, auto: v.auto || null };
+    }
+    const rec = {
+      blob: currentBlob, name: currentName, pageNo: currentPageNo,
+      engine: engineName, lang: langName, results,
+      pdfPageResult: pdfDoc ? { pageNo: currentPageNo, result: pageCache.get(currentPageNo) || null } : null,
+      savedAt: Date.now(),
+    };
+    try { await idbPut('current', rec); } catch (e) {}
+  }
+
+  async function restore() {
+    try {
+      const se = localStorage.getItem('ocr-engine');
+      const sl = localStorage.getItem('ocr-lang');
+      if (se && ENGINE_IDS.includes(se)) engineName = se;
+      if (sl && LANG_IDS.includes(sl)) langName = sl;
+    } catch (e) {}
+    paintChips();
+    let rec = null;
+    try { rec = await idbGet('current'); } catch (e) { return; }
+    if (!rec || !rec.blob) return;
+    if (rec.engine && ENGINE_IDS.includes(rec.engine)) engineName = rec.engine;
+    if (rec.lang && LANG_IDS.includes(rec.lang)) langName = rec.lang;
+    paintChips();
+    const file = new File([rec.blob], rec.name || 'page', { type: rec.blob.type || '' });
+    if (fileKind(file) === 'unsupported') return;
+    resultCache = new Map(Object.entries(rec.results || {}));
+    currentBlob = file; currentName = rec.name || '';
+    workEl.classList.add('on'); emptyEl.style.display = 'none';
+    try {
+      if (fileKind(file) === 'pdf') {
+        restorePage = { pageNo: rec.pageNo || 1, result: rec.pdfPageResult && rec.pdfPageResult.result };
+        await runPdf(file, rec.pageNo || 1);
+        if (!pageCache.get(pdfPageNo)) againEl.style.display = 'inline-block';
+        setStatus('رجعت لآخر صفحة (' + pdfPageNo + ').');
+      } else {
+        const bitmap = await createImageBitmap(file);
+        preview.src = URL.createObjectURL(file);
+        preview.style.display = 'block';
+        const { canvas } = prepare(bitmap);
+        currentCanvas = canvas; currentPageNo = 1;
+        const r = resultCache.get(readKey());
+        if (r) {
+          showResult(r, canvas, r.extra || null);
+          setStatus('رجعت لآخر صفحة، والنص زي ما سيبته.');
+        } else {
+          againEl.style.display = 'inline-block';
+          setStatus('رجعت لآخر صفحة. اضغط «اقرأ الصفحة تاني» لو تحب تقراها بالمحرك الحالي.');
+        }
+      }
+    } catch (e) { setStatus('مقدرتش أرجّع آخر صفحة.'); }
+  }
+
+  /* His edits are part of the page too: keep them with it. */
+  editEl.addEventListener('input', () => {
+    const r = resultCache.get(readKey());
+    if (r) { r.text = editEl.value; persistSoon(); }
+  });
+
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+  restore();
 })();
 
 </script>
